@@ -355,6 +355,12 @@ body[data-sec="palestra"] .log input { background: rgb(10 10 9 / .7); }
 body[data-sec="palestra"] .sub, body[data-sec="palestra"] .prev, body[data-sec="palestra"] .status { color: #C9C1B5; }
 body[data-sec="palestra"] h1 { text-shadow: 0 2px 12px rgb(0 0 0 / .7); }
 body[data-sec="palestra"] .help { color: #C9C1B5; text-shadow: 0 1px 6px rgb(0 0 0 / .8); }
+/* menu dell'esercizio sostitutivo (es. spalle) */
+.sost { display: flex; flex-direction: column; gap: 6px; }
+.sost-pick { display: flex; flex-direction: column; gap: 6px; font-size: .9rem; color: var(--muted); padding: 2px 2px 0; }
+.sost-pick select { padding: 10px 12px; border-radius: 10px; font-size: 1rem; border-color: var(--accent); }
+body[data-sec="palestra"] .sub.warn { color: #FF8A80; }
+body[data-sec="palestra"] .sost-pick { color: #C9C1B5; text-shadow: 0 1px 6px rgb(0 0 0 / .8); }
 </style>
 </head>
 <body>
@@ -446,7 +452,7 @@ const GYM_WD = Object.fromEntries(Object.keys(GYM).filter((k) => k in WDN).map((
 
 // ---------- Data (stesse chiavi delle due app precedenti, così i dati già salvati restano) ----------
 const NS = CONFIG.id ? CONFIG.id + "-" : "";
-const K = { gym: NS + "scheda-logs", run: NS + "corsa-logs", diet: NS + "dieta-days", shop: NS + "dieta-spesa", meta: NS + "allenamento-sync", runStart: NS + "corsa-inizio" };
+const K = { gym: NS + "scheda-logs", run: NS + "corsa-logs", diet: NS + "dieta-days", shop: NS + "dieta-spesa", meta: NS + "allenamento-sync", runStart: NS + "corsa-inizio", sost: NS + "sostituzioni" };
 function load(k, def) { try { return JSON.parse(localStorage.getItem(k) || "") || def; } catch (e) { return def; } }
 const G = load(K.gym, {});     // exId -> { date: { r, kg, t } }
 const R = load(K.run, {});     // date -> { s: "A"|"B"|"X", km, time, split, rpe, note, t }
@@ -454,6 +460,26 @@ const D = load(K.diet, {});    // date -> { type?, meals, water, kg, t }
 let shop = load(K.shop, {});
 let runStart = (() => { try { return localStorage.getItem(K.runStart); } catch (e) { return null; } })();
 if (!runStart) { runStart = weekStart(todayKey()); try { localStorage.setItem(K.runStart, runStart); } catch (e) {} }
+
+// ---------- Esercizi sostituibili (es. spalla dolorante) ----------
+// Ogni esercizio con quel muscolo come principale ha un menu a tendina: di base resta quello della scheda,
+// oppure si sceglie un'alternativa che non carica il muscolo. La scelta resta salvata sul telefono.
+const PAUSA_ALT = CONFIG.sostituti || {
+  spa: [
+    { id: "alt-hipthrust", n: "Hip thrust", note: "glutei · le spalle restano ferme", s: "3×10", m: { glu: 1, fem: .5 }, v: [["Video", "hip thrust bilanciere esecuzione corretta"]] },
+    { id: "alt-deadbug", n: "Dead bug", note: "addome · braccia senza peso", s: "3×10", m: { add: 1 }, v: [["Video", "dead bug esercizio addome esecuzione"]] },
+    { id: "alt-cyclette", n: "Cyclette a intervalli", note: "8 × 30\" forte / 30\" piano · utile per Hyrox", s: "10'", m: {}, v: [["Video", "cyclette hiit intervalli 30 secondi"]] },
+    { id: "alt-polpacci", n: "Polpacci alla pressa", note: "spingi con le punte, 2 sec su e giù", s: "3×15", m: {}, v: [["Video", "polpacci alla pressa esecuzione corretta"]] },
+    { id: "alt-abductor", n: "Abductor machine", note: "gluteo medio", s: "3×12", m: { glu: 1 }, v: [["Video", "abductor machine esecuzione corretta"]] },
+    { id: "alt-legcurlsed", n: "Leg curl seduto", s: "3×10", m: { fem: 1 }, v: [["Video", "leg curl seduto esecuzione corretta"]] },
+    { id: "alt-crunch", n: "Crunch a terra", note: "mani sul petto, non dietro la testa", s: "3×15", m: { add: 1 }, v: [["Video", "crunch addominali esecuzione corretta"]] },
+    { id: "alt-kickback", n: "Slanci gluteo al cavo", note: "cavigliera al cavo basso", s: "3×12", m: { glu: 1 }, v: [["Video", "slanci gluteo al cavo esecuzione corretta"]] }
+  ]
+};
+for (const list of Object.values(PAUSA_ALT)) for (const ex of list) GYM_EX[ex.id] = { ex, dayKey: Object.keys(GYM)[0], alt: true };
+let sostScelte = load(K.sost, {});             // esercizio della scheda -> alternativa scelta ("" o assente = quello della scheda)
+function gruppoSostituibile(id) { const m = MUSC[id]; if (!m) return null; for (const [g, f] of Object.entries(m[1])) if (f >= 1 && PAUSA_ALT[g]) return g; return null; }
+function salvaSost() { try { localStorage.setItem(K.sost, JSON.stringify(sostScelte)); } catch (e) {} }
 
 function persist() {
   try {
@@ -576,13 +602,13 @@ function gymPrev(exId) {
   if (!past.length) return "Nessuna sessione precedente";
   return "Prima: " + past.map((k) => `<b>${esc(h[k].r || "–")}</b>${h[k].kg ? " · " + esc(h[k].kg) + " kg" : ""} <span>(${fmtDate(k)})</span>`).join(" &nbsp; ");
 }
-function gymCard(ex) {
+function gymCard(ex, avviso) {
   const el = document.createElement("section");
   el.className = "card";
   const cur = (G[ex.id] || {})[dateEl.value] || {};
   el.innerHTML = `
     <div class="card-top">
-      <div class="card-name">${esc(ex.n)}${ex.note ? `<div class="sub">${esc(ex.note)}</div>` : ""}</div>
+      <div class="card-name">${esc(ex.n)}${ex.note ? `<div class="sub">${esc(ex.note)}</div>` : ""}${avviso ? `<div class="sub warn">${esc(avviso)}</div>` : ""}</div>
       <span class="scheme">${esc(ex.s)}</span>
     </div>
     ${vids(ex.v)}
@@ -607,14 +633,38 @@ function renderGym() {
   list.innerHTML = "";
   list.appendChild(subnav(Object.entries(GYM).map(([k, d]) => [k, d.name]), gymDay, (k) => { gymDay = k; }));
   list.insertAdjacentHTML("beforeend", `<p class="help">Reps: una cifra per serie (3×8 con ultima a 6 → <b>886</b>; con 10 o più usa gli spazi: <b>12 10 10</b>).</p>`);
-  for (const it of GYM[gymDay].items) {
+  // esercizi sostituibili (spalle): menu a tendina, di base l'esercizio della scheda
+  const items = GYM[gymDay].items;
+  const gruppi = {}, scelte = {};
+  for (const it of items) for (const ex of (it.ss || [it])) {
+    const g = gruppoSostituibile(ex.id);
+    if (!g) continue;
+    gruppi[ex.id] = g;
+    const s = sostScelte[ex.id];
+    if (s && PAUSA_ALT[g].some((a) => a.id === s)) scelte[ex.id] = s;
+  }
+  const card = (ex) => {
+    const g = gruppi[ex.id];
+    if (!g) return gymCard(ex);
+    const lista = PAUSA_ALT[g], sc = scelte[ex.id] || "";
+    const nome = (MGROUPS.find((x) => x[0] === g) || [g, g])[1].toLowerCase();
+    const altre = new Set(Object.entries(scelte).filter(([id]) => id !== ex.id).map(([, v]) => v));
+    const wrap = document.createElement("div");
+    wrap.className = "sost";
+    wrap.innerHTML = `<label class="sost-pick"><span>${sc ? `Al posto di <b>${esc(ex.n)}</b>` : `Cambia con un esercizio che non carica le ${esc(nome)}:`}</span>
+      <select aria-label="Esercizio al posto di ${esc(ex.n)}"><option value=""${sc ? "" : " selected"}>${esc(ex.n)} (dalla scheda)</option>${lista.map((a) => `<option value="${a.id}"${a.id === sc ? " selected" : ""}${altre.has(a.id) ? " disabled" : ""}>${esc(a.n)} · ${esc(a.s)}</option>`).join("")}</select></label>`;
+    wrap.querySelector("select").onchange = (e) => { if (e.target.value) sostScelte[ex.id] = e.target.value; else delete sostScelte[ex.id]; salvaSost(); render(); };
+    wrap.appendChild(gymCard(sc ? lista.find((a) => a.id === sc) : ex));
+    return wrap;
+  };
+  for (const it of items) {
     if (it.ss) {
       const g = document.createElement("div");
       g.className = "ss";
       g.innerHTML = '<div class="ss-label">Superserie</div>';
-      it.ss.forEach((ex) => g.appendChild(gymCard(ex)));
+      it.ss.forEach((ex) => g.appendChild(card(ex)));
       list.appendChild(g);
-    } else list.appendChild(gymCard(it));
+    } else list.appendChild(card(it));
   }
 }
 
@@ -862,7 +912,8 @@ function makeDemo(weeks) {
   const offs = { lun: 0, mer: 2, ven: 4, sab: 5 };
   for (let w = weeks - 1; w >= 0; w--) {
     const prog = weeks - 1 - w, ws = addDays(ws0, -7 * w);
-    for (const [id, { ex, dayKey }] of Object.entries(GYM_EX)) {
+    for (const [id, { ex, dayKey, alt }] of Object.entries(GYM_EX)) {
+      if (alt) continue;
       const m = String(ex.s).match(/(\d+)\s*×\s*(\d+)/);
       let reps;
       if (m) { const arr = Array.from({ length: +m[1] }, (_, i) => Math.max(1, +m[2] + (prog > 1 ? 1 : 0) - (i === +m[1] - 1 && rnd() < .6 ? 1 + Math.floor(rnd() * 2) : 0))); reps = arr.some((x) => x >= 10) ? arr.join(" ") : arr.join(""); }
@@ -914,6 +965,14 @@ function muscData(GG, days) {
       if (!hasG(e) || k > today || (from && k < from)) continue;
       const n = parseReps(e.r).length || sets;
       for (const [g, f] of Object.entries(w)) done[g] += n * f;
+    }
+  }
+  // esercizi fatti al posto di quelli in pausa: contano come fatti, non entrano nella scheda
+  for (const list of Object.values(PAUSA_ALT)) for (const ex of list) {
+    for (const [k, e] of Object.entries(GG[ex.id] || {})) {
+      if (!hasG(e) || k > today || (from && k < from)) continue;
+      const n = parseReps(e.r).length || 3;
+      for (const [g, f] of Object.entries(ex.m || {})) if (g in done) done[g] += n * f;
     }
   }
   return { done, plan };
@@ -1142,7 +1201,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sheetEl
 function gotoDay(k, t, sub) {
   dateEl.value = k;
   runWeekOffset = 0;
-  const logged = Object.entries(G).filter(([id, h]) => GYM_EX[id] && hasG(h[k])).map(([id]) => GYM_EX[id].dayKey);
+  const logged = Object.entries(G).filter(([id, h]) => GYM_EX[id] && !GYM_EX[id].alt && hasG(h[k])).map(([id]) => GYM_EX[id].dayKey);
   gymDay = logged[0] || GYM_WD[weekday(k)] || gymDay;
   if (sub) foodSub = sub;
   selectTab(TABS[t] ? t : tab);

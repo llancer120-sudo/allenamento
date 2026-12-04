@@ -1,5 +1,5 @@
 // Keeps the app usable offline. Bump VERSION when the app files change.
-const VERSION = "allenamento-20261202200904";
+const VERSION = "allenamento-20261204063446";
 const CORE = ["./", "index.html", "config.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "sfondi/palestra.jpg"];
 
 self.addEventListener("install", (e) => {
